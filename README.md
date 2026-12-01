@@ -91,6 +91,7 @@ flowchart LR
 
 ## 분석 결과
 2026-11-25 수집 AED 11,745대 + 수동 추가 4대(숭실대, [data/manual/](data/manual/README.md)), 2026-11-16 OSM 지도 기준 (`results/metrics.csv`, run 7).
+위치 보정에 도로명주소 전자지도를 쓴 결과입니다. 전자지도 없이 실행하면(OSM 보정만) 편도 4분 실보행 커버리지는 64.80%로 약간 낮게 나옵니다.
 
 | 기준 | 직선거리 커버리지 | 실보행 커버리지 | 차이 | 실보행 사각지대 |
 | --- | ---: | ---: | ---: | ---: |
@@ -103,6 +104,32 @@ flowchart LR
 | 자치구별 실보행 커버리지 | 직선 vs 실보행 | 편도 vs 왕복 기준 |
 | --- | --- | --- |
 | ![자치구별 실보행 커버리지](results/graphs/01_district_walk_coverage.png) | ![직선 vs 실보행](results/graphs/02_district_straight_vs_walk.png) | ![편도 vs 왕복](results/graphs/03_oneway_vs_roundtrip.png) |
+
+**평일 낮 vs 밤** (운영시간 반영, 편도 4분, 2026-12-02 수요일)
+
+| 시각 | 운영 중 AED | 실보행 커버리지 | 실보행 사각지대 |
+| --- | ---: | ---: | ---: |
+| 평상시 (전체 AED) | 11,749 | 65.04% | 211.84km² |
+| 평일 14:00 | 11,714 | 65.02% | 211.97km² |
+| 평일 22:00 | 6,516 | **54.65%** | **274.27km²** |
+
+밤 10시에는 운영 중인 AED가 절반 가까이(45%) 줄어, 4분 안에 AED에 닿는 곳이 약 10%p 줄고 사각지대가 약 62km² 넓어집니다.
+낮에 운영하는 기관·학교·사무실 AED가 많기 때문이며, 감소 폭은 중랑구(75.9% → 57.4%), 금천구(79.2% → 64.7%), 서대문구(81.8% → 67.5%) 순으로 큽니다.
+운영시간 정보가 없는 AED는 운영 중으로 간주했으므로 실제 밤 커버리지는 이보다 낮을 수 있습니다.
+([results/availability_metrics_20261202_140000.csv](results/availability_metrics_20261202_140000.csv), [22:00](results/availability_metrics_20261202_220000.csv))
+
+| 평일 14:00 | 평일 22:00 |
+| --- | --- |
+| ![평일 낮 14시 실시간 반영 지도](docs/day_night/day_layers.png) | ![평일 밤 22시 실시간 반영 지도](docs/day_night/night_layers.png) |
+| ![평일 낮 14시 통계](docs/day_night/day_stats.png) | ![평일 밤 22시 통계](docs/day_night/night_stats.png) |
+
+다시 계산하려면 (DB는 바꾸지 않고 CSV만 만듦):
+```bash
+python -m pipeline.analyze_availability --datetime 2026-12-02T22:00
+python pipeline/08_analyze_available_accessibility.py --at 2026-12-02T22:00 --apply
+```
+화면의 "실시간 반영"은 API 서버의 현재 시각을 씁니다. 캡처용으로 시각을 고정하려면
+`AED_FIXED_NOW=2026-12-02T22:00 docker compose up -d api`로 다시 띄우고, 끝나면 `docker compose up -d api`로 되돌립니다 (서버 배포 때는 쓰지 않음).
 
 **검증**
 - 자동 판정 정확성: QGIS에서 격자 20개를 직접 확인, 2분·4분 판정 40건 모두 일치 ([docs/manual_validation.md](docs/manual_validation.md))
@@ -171,7 +198,7 @@ done
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r pipeline/requirements.txt -r api/requirements.txt -r requirements-dev.txt
-python pipeline/run_all.py                # 수집부터 지표까지 전체 (등시선 계산이 가장 오래 걸림)
+python pipeline/run_all.py                # 수집부터 지표까지 전체 (등시선 계산이 가장 오래 걸림, 8GB 노트북 기준 약 22분)
 ```
 이미 받은 원본으로 다시 계산하려면 `--from clean`, 위치 보정부터는 `--from refine`.
 
@@ -181,6 +208,9 @@ docker compose up -d --build
 docker compose ps                         # 모두 running / db는 healthy
 ```
 브라우저에서 **http://localhost:8080** 을 엽니다. API 문서는 http://localhost:8080/docs.
+
+WSL이나 Docker Desktop을 다시 시작한 뒤 db 컨테이너가 꺼져 있으면(`docker compose ps`에 `Exited`, 로그에 `init.sql ... not a directory`)
+`docker compose up -d db`로 컨테이너만 다시 만듭니다. 데이터는 볼륨에 있어 그대로 남습니다.
 
 ### 테스트
 ```bash

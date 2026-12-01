@@ -60,6 +60,8 @@ services:
       DB_HOST: db
       DB_PORT: "5432"
       VALHALLA_BASE_URL: http://valhalla:8002
+      # 발표 캡처용 시각 고정 (예: AED_FIXED_NOW=2026-12-02T22:00 docker compose up -d api). 평소·서버에서는 비움
+      AED_FIXED_NOW: ${AED_FIXED_NOW:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

@@ -133,3 +133,13 @@ def test_holiday_key_is_separate(fake_db):
 def test_invalid_mode():
     with pytest.raises(ValueError):
         open_now.coverage_at("bike", at("2026-11-25T14:05"))
+
+
+def test_fixed_now_env_overrides_clock(monkeypatch):
+    from api import open_now as on
+    monkeypatch.setenv("AED_FIXED_NOW", "2026-12-02T22:00")
+    fixed = on.now_seoul()
+    assert (fixed.year, fixed.month, fixed.day, fixed.hour, fixed.minute) == (2026, 12, 2, 22, 0)
+    assert fixed.utcoffset().total_seconds() == 9 * 3600
+    monkeypatch.setenv("AED_FIXED_NOW", "")
+    assert on.now_seoul().year >= 2026  # 비어 있으면 실제 시각

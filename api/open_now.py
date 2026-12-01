@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -46,7 +47,14 @@ DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun", "hol")
 # ---------------------------------------------------------------- 시각·공휴일
 
 def now_seoul() -> datetime:
-    """현재 서울 시각. 서버 시계가 UTC여도 틀리지 않는다."""
+    """현재 서울 시각. 서버 시계가 UTC여도 틀리지 않는다.
+
+    AED_FIXED_NOW(예: 2026-12-02T22:00)가 있으면 그 시각으로 고정한다.
+    발표 자료용 밤·주말 화면을 아무 때나 캡처하기 위한 것이며, 서버 배포 때는 비워 둔다.
+    """
+    fixed = os.getenv("AED_FIXED_NOW", "").strip()
+    if fixed:
+        return to_seoul(datetime.fromisoformat(fixed))
     return datetime.now(SEOUL_TZ)
 
 
