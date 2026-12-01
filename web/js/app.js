@@ -309,16 +309,36 @@ $("#zoom-out").addEventListener("click", () => view.zoomBy(-1));
 let lastPopupClose = 0;
 view.map.on("popupclose", () => { lastPopupClose = performance.now(); });
 
-// 좌표 출처·위치 의심 안내 (02_refine_location). 팝업과 찾기 결과 카드가 같이 쓴다
+// 화면에 경고로 보여 줄 위치 의심 표시. address_far(주소 건물에서 멂)는 공원·구급차처럼
+// 관리 기관 주소로 등록돼 좌표가 맞는 경우가 많아 검토 목록에만 남기고 경고하지 않는다
+const WARN_FLAGS = new Set(["gu_mismatch", "mixed_address"]);
+const warnFlags = (p) => (p.location_flags || []).filter((f) => WARN_FLAGS.has(f));
+
+// 데이터 출처·좌표 출처·위치 의심 안내 (02_clean, 02_refine_location). 팝업과 찾기 결과 카드가 같이 쓴다
 function locationNoteHtml(p, className) {
-  const flags = p.location_flags || [];
-  if (flags.length) {
+  const manual = p.data_source === "manual"
+    ? `<div class="${className}">${icon("info", { size: 16 })}
+      <span>공공데이터에 없는 AED로, 기관 안내 자료를 보고 추가했습니다.</span></div>`
+    : "";
+  return manual + coordinateNoteHtml(p, className);
+}
+
+function coordinateNoteHtml(p, className) {
+  if (warnFlags(p).length) {
     return `<div class="${className} ${className}--warn">${icon("warning", { size: 16 })}
       <span>지도 위치가 실제 설치 위치와 다를 수 있습니다. 설치 장소 안내를 함께 확인하세요.</span></div>`;
   }
+  if (p.location_source === "manual_fix") {
+    return `<div class="${className}">${icon("info", { size: 16 })}
+      <span>설치 장소 정보만으로는 위치를 알 수 없어, 기관 이름을 보고 위치를 직접 고쳤습니다.</span></div>`;
+  }
+  if (p.location_source === "juso_address") {
+    return `<div class="${className}">${icon("info", { size: 16 })}
+      <span>주소가 다른 AED와 한 점에 겹쳐 있어, 이 AED의 주소에 있는 건물로 옮겨 표시했습니다.</span></div>`;
+  }
   if (p.location_source && p.location_source !== "api") {
     return `<div class="${className}">${icon("info", { size: 16 })}
-      <span>주소 좌표는 단지 전체를 가리켜서, 설치 장소에 적힌 건물(예: 101동) 위치로 옮겨 표시했습니다.</span></div>`;
+      <span>주소 좌표는 단지·건물 전체를 가리켜서, 설치 장소에 적힌 건물(예: 101동, 본관) 위치로 옮겨 표시했습니다.</span></div>`;
   }
   return "";
 }
@@ -360,7 +380,7 @@ function onAedGroupClick(features, marker, { samePoint = true } = {}) {
     return `<li><button type="button" data-idx="${i}">
       <span class="aed-stack-list__place">${esc(f.properties.place || "설치 장소 정보 없음")}</span>${pill}</button></li>`;
   }).join("");
-  const flagged = sorted.find((f) => (f.properties.location_flags || []).length);
+  const flagged = sorted.find((f) => warnFlags(f.properties).length);
   const html = `
     <div class="aed-pop">
       <button class="icon-btn aed-pop__close" type="button" data-act="close" aria-label="닫기">${icon("close")}</button>

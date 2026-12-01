@@ -29,8 +29,9 @@ DAY_TIME_FIELDS = {
 }
 
 # 02_refine_location이 다는 값 (CSV에 칼럼이 없으면 api / 표시 없음으로 적재)
-LOCATION_SOURCES = {"api", "osm_building"}
-LOCATION_FLAGS = {"gu_mismatch", "mixed_address"}
+LOCATION_SOURCES = {"api", "osm_building", "juso_building", "juso_address", "manual_fix"}
+LOCATION_FLAGS = {"gu_mismatch", "mixed_address", "address_far"}
+DATA_SOURCES = {"api", "manual"}
 
 SUNDAY_FLAG_FIELDS = (
     "sunFrtYon",
@@ -59,6 +60,7 @@ UPSERT_SQL = text("""
         hours,
         location_source,
         location_flags,
+        data_source,
         geom
     )
     VALUES (
@@ -69,6 +71,7 @@ UPSERT_SQL = text("""
         CAST(:hours AS jsonb),
         :location_source,
         CAST(:location_flags AS text[]),
+        :data_source,
         ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)
     )
     ON CONFLICT (source_id)
@@ -79,6 +82,7 @@ UPSERT_SQL = text("""
         hours = EXCLUDED.hours,
         location_source = EXCLUDED.location_source,
         location_flags = EXCLUDED.location_flags,
+        data_source = EXCLUDED.data_source,
         geom = EXCLUDED.geom
 """)
 
@@ -287,6 +291,9 @@ def load_records(conn) -> tuple[list[dict], Counter, Counter, set[str]]:
             ]
             if location_source not in LOCATION_SOURCES:
                 raise ValueError(f"{serial}: 알 수 없는 location_source {location_source!r}")
+            data_source = (row.get("data_source") or "api").strip()
+            if data_source not in DATA_SOURCES:
+                raise ValueError(f"{serial}: 알 수 없는 data_source {data_source!r}")
             unknown_flags = set(location_flags) - LOCATION_FLAGS
             if unknown_flags:
                 raise ValueError(f"{serial}: 알 수 없는 location_flags {sorted(unknown_flags)}")
@@ -305,6 +312,7 @@ def load_records(conn) -> tuple[list[dict], Counter, Counter, set[str]]:
                 "lon": lon,
                 "location_source": location_source,
                 "location_flags": location_flags,
+                "data_source": data_source,
             })
 
             gu_counts[gu] += 1
@@ -319,12 +327,11 @@ def load_records(conn) -> tuple[list[dict], Counter, Counter, set[str]]:
 def print_location_summary(records: list[dict]) -> None:
     sources = Counter(r["location_source"] for r in records)
     flags = Counter(f for r in records for f in r["location_flags"])
-    print(f"좌표 출처: api {sources['api']:,} / osm_building {sources['osm_building']:,}")
-    print(
-        f"위치 의심: gu_mismatch {flags['gu_mismatch']:,} / "
-        f"mixed_address {flags['mixed_address']:,}"
-    )
-    if not sources["osm_building"] and not flags:
+    print("좌표 출처: " + " / ".join(f"{s} {sources[s]:,}" for s in sorted(LOCATION_SOURCES)))
+    print("위치 의심: " + " / ".join(f"{f} {flags[f]:,}" for f in sorted(LOCATION_FLAGS)))
+    data_sources = Counter(r["data_source"] for r in records)
+    print("데이터 출처: " + " / ".join(f"{s} {data_sources[s]:,}" for s in sorted(DATA_SOURCES)))
+    if sources["api"] == len(records) and not flags:
         print("⚠ 위치 보정 결과가 없습니다. 02_refine_location.py --apply를 먼저 실행했는지 확인하세요.")
 
 

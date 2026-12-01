@@ -27,7 +27,7 @@ AED 접근성을 직선거리로 분석하면 도로 구조, 하천, 큰길, 단
 - **실시간 반영**: 지금(서울 시각) 운영 중인 AED만으로 지도·도달 구역·통계·찾기를 다시 계산 (공휴일 반영, 30분 캐시)
 - **자치구별 통계**: 25개 구의 실보행 커버리지 순위, 직선 대비 차이(%p), 사각지대 면적
 - **AED 위치 보정**: 같은 건물에 겹친 AED를 대수 마커로 묶어 설치 장소(층·동) 목록으로 보여 주고,
-  아파트 동별 AED는 해당 동 건물로 옮기며, 위치가 의심스러운 AED에는 안내를 표시
+  설치 장소에 적힌 동·건물(101동, 본관 등)로 옮기며, 위치가 의심스러운 AED에는 안내를 표시
 - **오류 제보**: AED를 골라 오류 유형과 설명을 제출 (개인정보 저장 없음)
 
 ## 시스템 구조
@@ -70,7 +70,7 @@ flowchart LR
 | --- | --- | --- |
 | 수집 | `01_collect.py` | 공공데이터 AED API 전체 페이지를 받아 원본 그대로 저장 |
 | 정제 | `02_clean.py` | 좌표·주소·중복 검사, 운영시간 해석(`2400`, 자정 넘김, 빈 값) → `results/cleaning_report.csv` |
-| 위치 보정 | `02_refine_location.py` | 아파트 "N동" AED를 같은 단지 안 OSM 동 건물로 재배치, 위치 의심 표시 → `results/location_review.csv` |
+| 위치 보정 | `02_refine_location.py` | AED를 설치 장소에 적힌 동·건물(도로명주소 전자지도, 없으면 OSM)로 재배치, 위치 의심 표시 → `results/location_review.csv` |
 | 적재 | `03_load_district.py`, `03_load_aed.py` | 자치구 경계 25개, AED를 PostGIS에 적재 |
 | 등시선 | `04_isochrone.py`, `04_load_isochrones.py` | AED마다 Valhalla 2·4분 도보 도달 구역 계산·적재 (중단 후 이어서 계산, 좌표가 바뀐 AED만 다시 계산) |
 | 격자 판정 | `05_generate_grid.py`, `06_analyze_accessibility.py` | 서울 100m 격자 점마다 직선거리·실보행 도달 여부 판정 |
@@ -80,15 +80,15 @@ flowchart LR
 (`--list`로 단계 확인, `--from`/`--to`로 일부만 실행). 같은 입력이면 몇 번 돌려도 같은 결과가 나옵니다.
 
 ## 분석 결과
-2026-11-25 수집 AED 11,745대, 2026-11-16 OSM 지도 기준 (`results/metrics.csv`, run 4).
+2026-11-25 수집 AED 11,745대 + 수동 추가 4대(숭실대, [data/manual/](data/manual/README.md)), 2026-11-16 OSM 지도 기준 (`results/metrics.csv`, run 7).
 
 | 기준 | 직선거리 커버리지 | 실보행 커버리지 | 차이 | 실보행 사각지대 |
 | --- | ---: | ---: | ---: | ---: |
-| 편도 4분 (340m) | 78.64% | **64.80%** | 13.83%p | 213.40km² |
-| 왕복 기준 편도 2분 (170m) | 54.65% | **43.04%** | 11.62%p | 345.35km² |
+| 편도 4분 (340m) | 78.68% | **65.04%** | 13.64%p | 211.84km² |
+| 왕복 기준 편도 2분 (170m) | 55.09% | **43.56%** | 11.53%p | 342.23km² |
 
 직선거리로 판정하면 서울 격자의 약 79%가 4분 안에 AED에 닿는 것처럼 보이지만,
-실제 보행 경로로는 약 65%에 그칩니다. 차이는 자치구마다 크게 달라 동대문구 6.0%p에서 용산구 23.0%p까지 벌어집니다 (편도 기준).
+실제 보행 경로로는 약 65%에 그칩니다. 차이는 자치구마다 크게 달라 동대문구 5.2%p에서 용산구 22.8%p까지 벌어집니다 (편도 기준).
 
 | 자치구별 실보행 커버리지 | 직선 vs 실보행 | 편도 vs 왕복 기준 |
 | --- | --- | --- |
@@ -98,9 +98,12 @@ flowchart LR
 - 자동 판정 정확성: QGIS에서 격자 20개를 직접 확인, 2분·4분 판정 40건 모두 일치 ([docs/manual_validation.md](docs/manual_validation.md))
 - 데이터 품질: 원본 11,745건 중 제외 0건, 운영시간 일부 빈값 AED는 "정보 없음"(운영 중으로 간주)으로 처리 ([results/cleaning_report.csv](results/cleaning_report.csv))
 - 등시선 계산 실패: 0건
-- 위치 보정: 아파트 동 재배치 205건, 위치 의심 146건 (주소·좌표 자치구 불일치 20건, 같은 점에 다른 주소 132건) ([results/location_review.csv](results/location_review.csv))
+- 위치 보정: 935건 재배치 (아파트 동 605건, 설치 장소에 적힌 건물 이름 320건, 주소가 다른 AED와 겹친 10건), 직접 확인해 고친 1건([data/manual/location_fixes.csv](data/manual/location_fixes.csv)).
+  설치 장소가 특정 건물을 가리키는 AED 893대 중 좌표가 그 건물 안에 있던 것은 250대(28%)였으나 보정 후 888대(99%).
+  서로 다른 건물의 AED가 한 점에 겹친 경우 966대 → 202대
+- 위치 의심 236건 (자치구 불일치 20건, 같은 점에 다른 주소 71건, 주소 건물에서 300m 넘게 떨어짐 186건) ([results/location_review.csv](results/location_review.csv))
 - `/api/nearest` 응답 시간: 서울 10개 지점 평균 0.27초, 최대 1.73초 (서버 시작 후 첫 요청, 이후 0.07~0.23초)
-- 자동 테스트: `pytest` 189개 통과
+- 자동 테스트: `pytest` 226개 통과
 
 ## 실행 방법
 
@@ -124,6 +127,19 @@ osmium extract -b 126.76,37.41,127.19,37.72 south-korea-latest.osm.pbf \
 ```
 `valhalla/custom_files/`에는 서울 파일 하나만 둡니다. Valhalla는 처음 켤 때 이 파일로 타일을 가공하고(수 분),
 이후에는 만들어 둔 타일(`valhalla_tiles.tar`)을 씁니다. 위치 보정 단계도 같은 파일을 읽습니다.
+
+**도로명주소 전자지도 (선택, 위치 보정 정확도 향상)**
+[주소기반산업지원서비스](https://business.juso.go.kr)에서 "도로명주소 전자지도" 서울특별시 SHP를 신청해 받은 뒤,
+zip 안의 아래 파일을 `data/raw/juso/`에 풉니다 (`.shp`·`.shx`·`.dbf` 세 개씩).
+```
+data/raw/juso/TL_SPBD_BULD.*    # 건물 (상세건물명: 101동 등)
+data/raw/juso/TL_SPRD_MANAGE.*  # 도로명
+data/raw/juso/TL_SCCO_SIG.*     # 시군구
+```
+있으면 같은 주소의 건물 중 설치 장소에 적힌 동·건물("101동", "본관", "관리사무소")로 AED를 옮기고,
+주소가 다른 AED가 한 점에 겹친 경우 각자 주소의 건물로 나눕니다.
+전자지도에 건물 이름이 없는 캠퍼스(예: 숭실대)는 그 주소 건물 범위 안의 OSM 건물 이름으로 맞춥니다. 없으면 아파트 동만 OSM으로 옮깁니다 (파이프라인은 그대로 실행됨).
+용량이 크고 각자 신청해 받는 자료라 저장소에는 넣지 않습니다.
 
 ### 3. DB와 Valhalla 켜기
 ```bash
@@ -161,9 +177,14 @@ docker compose ps                         # 모두 running / db는 healthy
 pytest
 ```
 
-### 배경지도 (선택)
-`.env`의 `VWORLD_KEY`에 [VWorld](https://www.vworld.kr) 인증키(서비스 URL 등록 필요)를 넣으면
-국토교통부 배경지도를 씁니다. 비워 두면 OSM 타일을 씁니다.
+### 배경지도
+기본은 **OpenStreetMap 타일**이며, 그대로 쓰는 것을 권장합니다 (`.env`의 `VWORLD_KEY`는 비워 둠).
+도보 경로와 도달 구역을 OSM 보행로로 계산하므로, 배경도 OSM이어야 경로선이 지도의 골목·단지 통로·계단과 맞습니다.
+VWorld 기본 지도는 큰길 위주라 이런 길과 건물 이름이 많이 빠져 있고, 앱의 회색조 처리로 더 흐리게 보입니다.
+`tile.openstreetmap.org`는 [이용 정책](https://operations.osmfoundation.org/policies/tiles/)상 트래픽이 많은 서비스용이 아니므로,
+실제 서비스로 운영할 때는 타일 제공 업체나 자체 타일 서버로 바꿉니다.
+
+VWorld를 쓰려면(선택) `.env`의 `VWORLD_KEY`에 [VWorld](https://www.vworld.kr) 인증키(서비스 URL 등록 필요)를 넣습니다.
 키는 Docker의 Nginx가 시작할 때 `index.html`에 끼워 넣습니다(`nginx/templates/vworld.conf.template`).
 그래서 저장소에는 남지 않고, Nginx를 거치지 않는 uvicorn 단독 실행(:8000)에서는 OSM 지도로 보입니다.
 키를 바꾼 뒤에는 `docker compose up -d nginx`로 Nginx를 다시 만듭니다.
@@ -199,8 +220,8 @@ FastAPI가 `/docs`에 문서를 자동 생성합니다.
 | POST | `/api/reports` | 오류 제보 | `aed_id`, `type`, `description` |
 | GET | `/api/meta` | 데이터 기준일, 분석 설정 | - |
 
-AED 정보에는 좌표 출처(`location_source`: `api` / `osm_building`)와
-위치 의심 표시(`location_flags`: `gu_mismatch`, `mixed_address`)가 들어갑니다.
+AED 정보에는 좌표 출처(`location_source`: `api` / `juso_building` / `juso_address` / `osm_building`)와
+위치 의심 표시(`location_flags`: `gu_mismatch`, `mixed_address`, `address_far`)가 들어갑니다.
 
 ## 폴더 구조
 ```
@@ -222,7 +243,10 @@ seoul-aed-walk-access/
 
 ## 한계
 - **AED 위치**: 공공데이터 좌표는 도로명주소를 건물(단지) 대표점으로 바꾼 값이라, 같은 건물의 AED가 한 점에 겹칩니다.
-  아파트 동별 AED 일부(205대)만 동 건물로 옮겼고, 층별 AED는 지도에서 나눌 수 없습니다. 공공데이터 자체의 위치 오류도 있을 수 있습니다.
+  설치 장소에 동·건물 이름이 적힌 AED(935대)는 그 건물로 옮겼지만, 층별 AED는 지도에서 나눌 수 없습니다.
+  좌표가 주소 건물에서 멀리 떨어진 AED(186대)는 좌표와 주소 중 어느 쪽이 틀렸는지 알 수 없어 옮기지 않았습니다.
+- **수동 추가 AED**: 공공데이터에 없는 AED 4대(숭실대)를 기관 안내 자료로 추가했습니다. 다른 지역은 같은 확인을 하지 않았으므로,
+  공공데이터 누락은 서울 전체에 있을 수 있습니다.
 - **OSM 보행로 완성도**: 횡단보도, 육교, 지하보도, 단지 안 통로가 OSM에 없거나 막혀 있으면 실제보다 돌아가는 경로가 나올 수 있습니다.
 - **건물 내부 이동 미반영**: 건물 입구까지만 계산합니다. 고층·지하의 AED는 실제로 더 오래 걸립니다.
 - **운영시간**: 원본의 운영시간이 비어 있거나 실제와 다를 수 있습니다. 빈 값은 운영 중으로 간주합니다.
@@ -233,14 +257,16 @@ seoul-aed-walk-access/
 - 지도·보행 도로망: © OpenStreetMap contributors (ODbL 1.0), Geofabrik 남한 추출본, 기준 2026-11-16
 - AED: 국립중앙의료원 「전국 자동심장충격기(AED) 정보 조회 서비스」 (공공데이터포털), 수집 2026-11-25
 - 자치구 경계: 통계청 SGIS 시군구 경계 (2025년 2분기)
-- 배경지도(선택): VWorld (국토교통부)
+- 건물(선택, 위치 보정): 행정안전부 도로명주소 전자지도 (주소기반산업지원서비스)
+- 수동 추가 AED: 숭실대학교 AED 설치 현황 (2026-12-01 확인, 4대)
+- 배경지도: © OpenStreetMap contributors (기본), VWorld (국토교통부, 선택)
 
 ## 라이선스
 이 저장소는 [MIT 라이선스](LICENSE)를 따릅니다. 사용한 오픈소스와 데이터의 라이선스는 아래와 같습니다.
 
 | 대상 | 라이선스 | 용도 |
 | --- | --- | --- |
-| OpenStreetMap 데이터 | ODbL 1.0 | 보행 도로망, 위치 보정, 배경지도(대체) |
+| OpenStreetMap 데이터 | ODbL 1.0 | 보행 도로망, 위치 보정, 배경지도 |
 | Valhalla | MIT | 보행 경로·등시선 |
 | PostgreSQL / PostGIS | PostgreSQL License / GPL-2.0 | 공간 DB (수정 없이 사용) |
 | osmium-tool | GPL-3.0 | 서울 지도 자르기 (수정 없이 사용) |

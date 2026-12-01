@@ -48,7 +48,8 @@ def aeds(
                         'id', id, 'place', place, 'address', address,
                         'gu', gu, 'hours', hours,
                         'location_source', location_source,
-                        'location_flags', location_flags
+                        'location_flags', location_flags,
+                        'data_source', data_source
                     )
                 ) ORDER BY id
             ), '[]'::json)
@@ -77,7 +78,8 @@ OPEN_AEDS_SQL = """
                     'id', a.id, 'place', a.place, 'address', a.address,
                     'gu', a.gu, 'hours', a.hours, 'open_status', o.status,
                     'location_source', a.location_source,
-                    'location_flags', a.location_flags
+                    'location_flags', a.location_flags,
+                    'data_source', a.data_source
                 )
             ) ORDER BY a.id
         ), '[]'::json)
