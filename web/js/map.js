@@ -5,8 +5,10 @@ import { icon } from "./icons.js";
 
 const SEOUL_CENTER = [37.5665, 126.978];
 const SEOUL_BOUNDS = [[37.38, 126.68], [37.75, 127.25]];
+// 찾기 결과·자치구로 이동할 때 이보다 더 확대하지 않는다
+const FIT_MAX_ZOOM = 16;
 export const CIRCLE_MIN_ZOOM = 15; // 직선거리 원은 동네 수준으로 확대했을 때만 (S-03)
-export const AED_MIN_ZOOM = 13; // 서울 전체 화면에서는 점이 지도를 덮어 도달 구역이 안 보인다
+export const AED_MIN_ZOOM = 14; // 줌 13에서는 묶음 마커가 수백 개라 지도가 복잡하고 움직일 때 버벅인다
 
 // 겹침 순서(아래 → 위): 타일 → 사각지대 → 도달 구역 → 직선거리 원 → 경로 → AED → 목적지 → 사용자 핀
 const PANES = { deadzone: 410, coverage: 420, circles: 430, route: 440, aeds: 450, dest: 460, pin: 470 };
@@ -125,9 +127,21 @@ export class MapView {
     this.map.setZoom(this.map.getZoom() + delta);
   }
 
-  /** padding: { paddingTopLeft, paddingBottomRight } (모바일 하단 시트에 가리는 만큼 비워 둔다) */
-  fitBounds(bounds, padding = { padding: [32, 32] }) {
-    this.map.flyToBounds(bounds, { ...padding, duration: reducedMotion() ? 0 : 0.6, maxZoom: 16 });
+  /** padding: { paddingTopLeft, paddingBottomRight } (모바일 하단 시트에 가리는 만큼 비워 둔다)
+   *  keepZoom: 지금 화면이 더 확대돼 있으면 그 줌까지는 유지한다 (가까이서 찍었는데 멀어지지 않게) */
+  fitBounds(bounds, padding = { padding: [32, 32] }, { keepZoom = false } = {}) {
+    const maxZoom = keepZoom ? Math.max(FIT_MAX_ZOOM, this.map.getZoom()) : FIT_MAX_ZOOM;
+    this.map.flyToBounds(bounds, { ...padding, duration: reducedMotion() ? 0 : 0.6, maxZoom });
+  }
+
+  /** bounds가 padding을 뺀 화면 안에 다 들어와 있는지 */
+  boundsVisible(bounds, padding = {}) {
+    const size = this.map.getSize();
+    const tl = L.point(padding.paddingTopLeft || padding.padding || [0, 0]);
+    const br = L.point(padding.paddingBottomRight || padding.padding || [0, 0]);
+    const nw = this.map.latLngToContainerPoint(bounds.getNorthWest());
+    const se = this.map.latLngToContainerPoint(bounds.getSouthEast());
+    return nw.x >= tl.x && nw.y >= tl.y && se.x <= size.x - br.x && se.y <= size.y - br.y;
   }
 
   /** 실시간 반영 ON/OFF 때 레이어를 투명도로 바꿔 변화가 보이게 한다 */
@@ -306,7 +320,12 @@ export class MapView {
   fitRoute(origin, result, padding) {
     const pts = result.route.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
     pts.push([origin.lat, origin.lng]);
-    this.fitBounds(L.latLngBounds(pts), padding);
+    const bounds = L.latLngBounds(pts);
+    // 멀리서 찍으면 경로에 맞춰 확대한다. 이미 동네 수준 이상으로 확대해 둔 화면에서는
+    // 경로가 다 보이면 그대로 두고, 안 보이면 필요한 만큼만 축소한다
+    const zoomedIn = this.map.getZoom() >= FIT_MAX_ZOOM;
+    if (zoomedIn && this.boundsVisible(bounds, padding)) return;
+    this.fitBounds(bounds, padding, { keepZoom: zoomedIn });
   }
 }
 
