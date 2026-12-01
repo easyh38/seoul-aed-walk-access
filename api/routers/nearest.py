@@ -3,7 +3,9 @@
 처리 순서
 1. 서울 안인지 확인 (district와 ST_Contains) → 밖이면 400
 2. 직선 1km 안 후보 5개 (EPSG:5179 거리 순) → 없으면 404
-3. Valhalla /sources_to_targets 한 번으로 후보 5개의 실제 도보 시간을 받아 정렬
+3. Valhalla /sources_to_targets 한 번으로 후보 5개의 실제 도보 시간을 받아 정렬.
+   Valhalla는 누른 곳과 AED를 가장 가까운 보행로에 붙여 계산하므로, 그 도로 밖 구간
+   (누른 곳→보행로, 보행로→AED)의 직선거리를 /locate로 구해 시간·거리에 더한 뒤 정렬한다
 4. 1등 AED까지만 /route를 호출해 경로선(GeoJSON LineString)을 만든다
 5. 1등 + 후보 2개 + straight_first_differs(직선 1등과 도보 1등이 다른지)
 
@@ -16,17 +18,38 @@ open_now=true면 2단계 후보를 운영 중(available, unknown) AED로만 고�
 클릭 좌표는 계산에만 쓰고 DB나 로그에 저장하지 않는다 (PRD 8-6).
 """
 
+import math
+
 from fastapi import APIRouter, HTTPException, Query
 
 from api.db import query
 from api.open_now import OPEN_STATUSES, now_seoul, statuses_at
-from api.valhalla import NoRouteError, ValhallaUnavailable, walk_matrix, walk_route
+from api.config import walking_speed_kmh
+from api.valhalla import (
+    NoRouteError, ValhallaError, ValhallaUnavailable, snap_points, walk_matrix, walk_route,
+)
 
 router = APIRouter(prefix="/api", tags=["nearest"])
 
 SEARCH_RADIUS_M = 1000  # 직선 1km 안에서만 후보를 찾는다
 CANDIDATE_LIMIT = 5
 ALTERNATIVE_COUNT = 2
+OFFROAD_MIN_M = 1  # 이보다 짧은 도로 밖 구간은 경로선에 잇지 않는다
+
+
+def _meters(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """(위도, 경도) 두 점 사이 거리(m). 수백 m 안쪽이라 평면 근사로 충분하다."""
+    k = math.cos(math.radians((a[0] + b[0]) / 2))
+    return math.hypot((a[0] - b[0]) * 111_320, (a[1] - b[1]) * 111_320 * k)
+
+
+def _offroad_m(points: list[tuple[float, float]]) -> list[float]:
+    """각 좌표에서 Valhalla가 붙이는 보행로 위의 점까지 거리. 구하지 못하면 0 (기존 계산 그대로)."""
+    try:
+        snapped = snap_points(points)
+    except ValhallaError:
+        return [0.0] * len(points)
+    return [_meters(p, s) if s else 0.0 for p, s in zip(points, snapped)]
 
 NO_ROUTE_DETAIL = "도보 경로를 찾을 수 없습니다. 주변 도로 위의 지점을 다시 눌러 보세요."
 UNAVAILABLE_DETAIL = "도보 경로를 찾을 수 없습니다. 경로 서버에 연결하지 못했으니 잠시 후 다시 시도하세요."
@@ -139,6 +162,15 @@ def nearest(
     except ValhallaUnavailable:
         raise HTTPException(status_code=503, detail=UNAVAILABLE_DETAIL)
 
+    # 도로 밖 구간: 누른 곳→보행로 + 보행로→AED. 건물 안쪽 좌표로 옮긴 AED는 수십 m가 된다
+    offroad = _offroad_m([origin] + [(c["lat"], c["lon"]) for c in candidates])
+    speed_ms = walking_speed_kmh() / 3.6
+    for i, walk in enumerate(walks):
+        if walk is not None:
+            extra = offroad[0] + offroad[i + 1]
+            walk["distance_m"] += extra
+            walk["time_s"] += extra / speed_ms
+
     reachable = [(c, w) for c, w in zip(candidates, walks) if w is not None]
     if not reachable:
         raise HTTPException(status_code=404, detail=NO_ROUTE_DETAIL)
@@ -154,6 +186,13 @@ def nearest(
         raise HTTPException(status_code=404, detail=NO_ROUTE_DETAIL)
     except ValhallaUnavailable:
         raise HTTPException(status_code=503, detail=UNAVAILABLE_DETAIL)
+
+    # 경로선을 누른 곳과 AED 좌표까지 잇는다 (도로 밖 구간)
+    first_index = next(i for i, c in enumerate(candidates) if c is first_row)
+    if offroad[0] > OFFROAD_MIN_M:
+        coords = [[lon, lat], *coords]
+    if offroad[first_index + 1] > OFFROAD_MIN_M:
+        coords = [*coords, [first_row["lon"], first_row["lat"]]]
 
     # 5. 응답. candidates[0]이 직선거리 1등이다
     straight_first = candidates[0]

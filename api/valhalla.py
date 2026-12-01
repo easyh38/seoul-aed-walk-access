@@ -2,6 +2,7 @@
 
 - walk_matrix: 출발점 1개 → 후보 여러 개의 실제 도보 시간·거리 (/sources_to_targets 한 번)
 - walk_route: 출발점 → 도착점 경로선 (/route, polyline6을 [경도, 위도] 목록으로 풀어서)
+- snap_points: 좌표가 붙는 보행로 위의 점 (/locate). 도로 밖 구간 거리를 따로 더하는 데 쓴다
 
 실패는 두 종류로 나눠 라우터가 안내 문구를 고르게 한다.
 - ValhallaUnavailable: 서버가 꺼졌거나 시간 초과·5xx (잠시 후 다시 시도)
@@ -84,6 +85,25 @@ def walk_matrix(origin: tuple[float, float], targets: list[tuple[float, float]])
         if 0 <= index < len(targets):
             results[index] = {"time_s": float(time_s), "distance_m": float(distance_km) * 1000}
     return results
+
+
+def snap_points(points: list[tuple[float, float]]) -> list[tuple[float, float] | None]:
+    """각 좌표(위도, 경도)가 붙는 가장 가까운 보행로 위의 점 (/locate 한 번).
+
+    경로·시간 계산은 이 점에서 시작하고 끝나므로, 좌표에서 이 점까지의 거리는
+    Valhalla 결과에 들어 있지 않다. 근처에 보행로가 없으면 None.
+    """
+    body = {"locations": [{"lat": lat, "lon": lon} for lat, lon in points], **_costing()}
+    data = _post("locate", body)
+    if not isinstance(data, list) or len(data) != len(points):
+        raise ValhallaUnavailable("locate 응답 형식이 다릅니다.")
+
+    snapped: list[tuple[float, float] | None] = []
+    for loc in data:
+        edges = (loc or {}).get("edges") or []
+        edge = next((e for e in edges if "correlated_lat" in e and "correlated_lon" in e), None)
+        snapped.append((float(edge["correlated_lat"]), float(edge["correlated_lon"])) if edge else None)
+    return snapped
 
 
 def walk_route(origin: tuple[float, float], dest: tuple[float, float]) -> list[list[float]]:

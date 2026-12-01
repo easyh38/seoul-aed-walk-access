@@ -66,6 +66,12 @@ def fake(monkeypatch):
     monkeypatch.setattr(nearest_router, "query", _query)
     monkeypatch.setattr(nearest_router, "walk_matrix", _matrix)
     monkeypatch.setattr(nearest_router, "walk_route", _route)
+    # 기본은 모든 좌표가 보행로 위에 있다 (도로 밖 구간 0). 테스트마다 state["snap"]으로 바꾼다
+    state["snap"] = None
+    monkeypatch.setattr(
+        nearest_router, "snap_points",
+        lambda points: state["snap"](points) if state["snap"] else list(points),
+    )
     return state, calls
 
 
@@ -249,3 +255,48 @@ def test_walk_route_400_is_no_route(monkeypatch):
     monkeypatch.setattr(valhalla.requests, "post", lambda *a, **k: _Res(400, {"error": "No suitable edges"}))
     with pytest.raises(valhalla.NoRouteError):
         valhalla.walk_route((37.5, 126.9), (37.51, 126.91))
+
+
+def test_offroad_distance_is_added_and_can_change_order(fake):
+    """누른 곳→보행로, 보행로→AED 거리를 시간·거리에 더한다. 건물 안쪽 AED는 순위가 바뀔 수 있다."""
+    state, _ = fake
+    # 2번(도보 150초)은 보행로에서 약 111m 떨어진 건물 안, 3번(200초)은 보행로 위
+    def snap(points):
+        out = list(points)
+        out[2] = (points[2][0] + 0.001, points[2][1])  # 2번 후보: 위도 0.001도 ≈ 111m
+        return out
+    state["snap"] = snap
+    body = client.get("/api/nearest", params=CITY_HALL).json()
+
+    speed = nearest_router.walking_speed_kmh() / 3.6
+    assert body["nearest"]["id"] == 3
+    two = next(a for a in body["alternatives"] if a["id"] == 2)
+    assert two["walk_time_s"] == round(150 + 111.3 / speed)
+    assert two["walk_distance_m"] == pytest.approx(220 + 111.3, abs=0.5)
+    # 경로선이 AED 좌표까지 이어진다
+    assert body["nearest"]["route"]["geometry"]["coordinates"] == ROUTE
+
+
+def test_offroad_lookup_failure_keeps_valhalla_result(fake):
+    state, _ = fake
+    def fail(points):
+        raise valhalla.ValhallaUnavailable("locate down")
+    state["snap"] = fail
+    body = client.get("/api/nearest", params=CITY_HALL).json()
+    assert body["nearest"]["id"] == 2 and body["nearest"]["walk_time_s"] == 150
+
+
+def test_route_line_reaches_origin_and_aed_when_offroad(fake):
+    state, _ = fake
+    state["snap"] = lambda points: [(p[0] + 0.0002, p[1]) for p in points]  # 모두 약 22m 떨어짐
+    body = client.get("/api/nearest", params=CITY_HALL).json()
+    coords = body["nearest"]["route"]["geometry"]["coordinates"]
+    assert coords[0] == [CITY_HALL["lon"], CITY_HALL["lat"]]
+    assert coords[-1] == [body["nearest"]["lon"], body["nearest"]["lat"]]
+    assert coords[1:-1] == ROUTE
+
+
+def test_snap_points_parses_locate(monkeypatch):
+    payload = [{"edges": [{"correlated_lat": 37.51, "correlated_lon": 126.91}]}, {"edges": []}]
+    monkeypatch.setattr(valhalla.requests, "post", lambda *a, **k: _Res(200, payload))
+    assert valhalla.snap_points([(37.5, 126.9), (37.6, 127.0)]) == [(37.51, 126.91), None]
