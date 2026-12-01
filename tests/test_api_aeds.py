@@ -14,7 +14,7 @@ from api.routers import aeds as aeds_router
 
 client = TestClient(app)
 
-# 시청 주변 범위 (seed_dev.sql의 TEST1~5가 들어가는 범위)
+# 시청 주변 범위
 CITY_HALL = {"west": 126.97, "south": 37.56, "east": 126.99, "north": 37.58}
 
 FAKE_FEATURE = {

@@ -86,7 +86,7 @@ UPSERT_SQL = text("""
         geom = EXCLUDED.geom
 """)
 
-# 이번 CSV에 없는 AED (seed의 TEST*, 원본에서 사라진 AED 등)
+# 이번 CSV에 없는 AED (원본에서 사라진 AED, 예전 개발용 TEST* 등)
 STALE_SQL = text("""
     SELECT
         COUNT(*) AS stale_count,
