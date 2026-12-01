@@ -91,6 +91,7 @@ flowchart LR
 
 ## 분석 결과
 2026-11-25 수집 AED 11,745대 + 수동 추가 4대(숭실대, [data/manual/](data/manual/README.md)), 2026-11-16 OSM 지도 기준 (`results/metrics.csv`, run 7).
+위치 보정에 도로명주소 전자지도를 쓴 결과입니다. 전자지도 없이 실행하면(OSM 보정만) 편도 4분 실보행 커버리지는 64.80%로 약간 낮게 나옵니다.
 
 | 기준 | 직선거리 커버리지 | 실보행 커버리지 | 차이 | 실보행 사각지대 |
 | --- | ---: | ---: | ---: | ---: |
@@ -197,7 +198,7 @@ done
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r pipeline/requirements.txt -r api/requirements.txt -r requirements-dev.txt
-python pipeline/run_all.py                # 수집부터 지표까지 전체 (등시선 계산이 가장 오래 걸림)
+python pipeline/run_all.py                # 수집부터 지표까지 전체 (등시선 계산이 가장 오래 걸림, 8GB 노트북 기준 약 22분)
 ```
 이미 받은 원본으로 다시 계산하려면 `--from clean`, 위치 보정부터는 `--from refine`.
 
@@ -207,6 +208,9 @@ docker compose up -d --build
 docker compose ps                         # 모두 running / db는 healthy
 ```
 브라우저에서 **http://localhost:8080** 을 엽니다. API 문서는 http://localhost:8080/docs.
+
+WSL이나 Docker Desktop을 다시 시작한 뒤 db 컨테이너가 꺼져 있으면(`docker compose ps`에 `Exited`, 로그에 `init.sql ... not a directory`)
+`docker compose up -d db`로 컨테이너만 다시 만듭니다. 데이터는 볼륨에 있어 그대로 남습니다.
 
 ### 테스트
 ```bash
