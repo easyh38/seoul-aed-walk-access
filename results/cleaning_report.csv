@@ -16,7 +16,7 @@ blank_operating_time_values,25152,운영시간 빈값 전체 개수
 records_requiring_time_review,3,유효하지 않은 운영시간을 하나 이상 포함한 AED
 time_values_over_2400,2176,2400 초과 원본 시간값 개수 (참고용)
 unrecognized_time_formats,0,4자리 숫자 형식이 아닌 운영시간 값
-generated_at,2026-11-27T22:17:05.208556+09:00,정제 보고서 생성 시각
+generated_at,2026-12-01T01:03:08.479554+09:00,정제 보고서 생성 시각
 invalid_operating_hour_days,15,운영시간 오류가 발생한 요일 전체 개수
 missing_operating_hour_days,12576,운영시간이 누락된 요일 전체 개수
 invalid_mon,3,mon요일 운영시간 오류 AED 수
