@@ -575,12 +575,14 @@ def main() -> None:
 
     # 구 판정은 원본 좌표로 먼저 한다 (재배치 대상에서 의심 좌표를 빼기 위해)
     flag_gu_mismatch(rows, stats)
-    relocate_dongs_juso(rows, stats, juso)
-    relocate_named_buildings(rows, stats, juso)
+    # 수동 추가 AED는 사람이 건물 좌표를 직접 넣었으므로 자동 재배치하지 않는다
+    auto = [row for row in rows if row.get("data_source") != "manual"]
+    relocate_dongs_juso(auto, stats, juso)
+    relocate_named_buildings(auto, stats, juso)
     osm = load_osm()
-    relocate_dongs(rows, stats, osm)
-    relocate_named_buildings_osm(rows, stats, juso, osm)
-    relocate_mixed_address(rows, stats, juso)
+    relocate_dongs(auto, stats, osm)
+    relocate_named_buildings_osm(auto, stats, juso, osm)
+    relocate_mixed_address(auto, stats, juso)
     apply_location_fixes(rows, stats)
     # 겹침 판정은 재배치 뒤 좌표로 한다 (동별로 흩어진 AED는 더 이상 겹치지 않는다)
     flag_mixed_address(rows, stats)
