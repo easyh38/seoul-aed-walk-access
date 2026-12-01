@@ -55,6 +55,29 @@ def test_road_key(address, expected):
     assert refine.road_key(address) == expected
 
 
+@pytest.mark.parametrize("address, expected", [
+    ("서울특별시 서초구 신반포로23길 41 (잠원동, 신반포2지구아파트)", ("서초구", "신반포로23길", 41, 0)),
+    ("서울특별시 도봉구 도봉산길 86-3", ("도봉구", "도봉산길", 86, 3)),
+    ("서울특별시 성동구 왕십리로 지하 77", ("성동구", "왕십리로", 77, 0)),
+    ("경기도 가평군 운악리", None),
+    (None, None),
+])
+def test_address_key(address, expected):
+    assert refine.address_key(address) == expected
+
+
+@pytest.mark.parametrize("detail, expected", [
+    ("101동", "101"),
+    ("제101동", "101"),       # 앞에 "제"가 붙어도 동 번호
+    ("235동(상가)", "235"),
+    ("가동", None),
+    ("", None),
+    (None, None),
+])
+def test_juso_dong(detail, expected):
+    assert refine.juso_dong(detail) == expected
+
+
 def _row(lon, lat, address="서울특별시 중구 세종대로 110", place=""):
     return {
         "buildAddress": address,
@@ -146,6 +169,175 @@ def test_does_not_relocate_outside_any_complex_or_suspicious_point(monkeypatch):
     assert stats["dong_no_area"] == 1
 
 
+# ---------------------------------------------------------------- 도로명주소 전자지도 재배치
+
+ADDR = "서울특별시 서초구 신반포로23길 41 (잠원동, 신반포2지구아파트)"
+KEY = ("서초구", "신반포로23길", 41, 0)
+
+
+def _bld(detail, x, y, size=0.0002):
+    """(x, y)를 왼쪽 아래 꼭짓점으로 하는 작은 건물. 대표점은 가운데."""
+    shape = box(x, y, x + size, y + size)
+    return refine.JusoBuilding(detail, shape.centroid, shape)
+
+
+def _dong(juso, row):
+    stats = Counter()
+    refine.relocate_dongs_juso([row], stats, juso)
+    return stats
+
+
+def test_juso_relocates_to_unique_dong_of_same_address():
+    target = _bld("105동", 127.0040, 37.5030)
+    juso = {KEY: [target, _bld("106동", 127.0005, 37.5005)]}
+
+    row = _row(*CENTER, address=ADDR, place="105동 경비실")
+    stats = _dong(juso, row)
+
+    assert row["location_source"] == "juso_building"
+    assert row["_point"] == target.point
+    assert stats["juso_relocated"] == 1
+
+
+@pytest.mark.parametrize("buildings, address, stat", [
+    ([_bld("106동", 127.004, 37.503)], ADDR, "juso_no_dong"),                    # 주소 안에 그 동이 없음
+    ([_bld("105동", 127.004, 37.503), _bld("제105동", 127.001, 37.501)], ADDR, "juso_ambiguous"),
+    ([_bld("105동", 127.004, 37.503)], "서울특별시 중구 세종대로 110", "juso_no_address"),
+    ([_bld("105동", 127.05, 37.55)], ADDR, "juso_too_far"),                     # 600m 넘게 떨어짐
+])
+def test_juso_keeps_point_when_no_single_match(buildings, address, stat):
+    row = _row(*CENTER, address=address, place="105동앞")
+    stats = _dong({KEY: buildings}, row)
+
+    assert row["location_source"] == "api"
+    assert row["_point"] == Point(*CENTER)
+    assert stats[stat] == 1
+
+
+def test_juso_skips_suspicious_point():
+    row = _row(*CENTER, address=ADDR, place="105동앞")
+    row["_flags"].append("gu_mismatch")
+    _dong({KEY: [_bld("105동", 127.004, 37.503)]}, row)
+    assert row["location_source"] == "api"
+
+
+def test_without_juso_files_falls_back_to_osm(monkeypatch, tmp_path):
+    monkeypatch.setattr(refine, "JUSO_BUILDING", tmp_path / "missing.shp")
+    assert refine.load_juso() is None
+
+    row = _row(*CENTER, address=ADDR, place="105동앞")
+    for step in (refine.relocate_dongs_juso, refine.relocate_named_buildings,
+                 refine.relocate_mixed_address, refine.flag_address_far):
+        step([row], Counter(), None)  # 파일이 없어도 멈추지 않는다
+    assert row["location_source"] == "api" and row["_flags"] == []
+
+
+def test_osm_does_not_move_aed_already_moved_by_juso(monkeypatch):
+    _fake_osm(monkeypatch, [("101동", box(127.0040, 37.5030, 127.0042, 37.5032))], [COMPLEX])
+    moved = Point(127.0010, 37.5010)
+    row = _row(*CENTER, place="101동앞")
+    row["_point"], row["location_source"] = moved, "juso_building"
+    stats = Counter()
+    refine.relocate_dongs([row], stats)
+
+    assert row["_point"] == moved
+    assert stats["dong_candidates"] == 1 and stats["dong_relocated"] == 0
+
+
+# ---------------------------------------------------------------- 건물 이름(본관·별관) 재배치
+
+GU_OFFICE = ("강남구", "학동로", 426, 0)
+GU_ADDR = "서울특별시 강남구 학동로 426"
+
+
+@pytest.mark.parametrize("place, expected", [
+    ("강남구청 제2별관 로비", "제2별관"),
+    ("본관4층", "본관"),
+    ("제1별관 3층", "제1별관"),  # "별관"이 있어도 더 긴 "제1별관"을 고른다
+    ("주차장", None),
+    ("본관과 제2별관 사이", None),  # 두 건물이 다 적혀 있으면 정하지 않는다
+])
+def test_named_building(place, expected):
+    buildings = [_bld(n, 127.0 + i * 0.001, 37.5) for i, n in enumerate(["본관", "별관", "제1별관", "제2별관", "A"])]
+    hit = refine.named_building(place, buildings)
+    assert (hit.detail if hit else None) == expected
+
+
+def test_relocate_named_building_moves_only_when_outside_target():
+    annex = _bld("제2별관", 127.0040, 37.5030)
+    main = _bld("본관", 127.0020, 37.5016, size=0.0005)  # CENTER가 이 건물 안
+    juso = {GU_OFFICE: [main, annex]}
+    to_annex = _row(*CENTER, address=GU_ADDR, place="제2별관 로비")
+    in_main = _row(*CENTER, address=GU_ADDR, place="본관 1층")
+    apartment = _row(*CENTER, address=GU_ADDR, place="101동 관리사무소")  # 동 번호가 있으면 건너뜀
+    stats = Counter()
+    refine.relocate_named_buildings([to_annex, in_main, apartment], stats, juso)
+
+    assert to_annex["location_source"] == "juso_building" and to_annex["_point"] == annex.point
+    assert in_main["location_source"] == "api"
+    assert apartment["location_source"] == "api"
+    assert stats["named_relocated"] == 1
+
+
+def test_named_building_ignores_numeric_names():
+    # OSM에는 "101", "324" 같은 숫자 이름 건물이 있다. "101호"와 헷갈리면 안 된다
+    assert refine.named_building("101호 앞", [_bld("101", 127.0, 37.5), _bld("본관", 127.001, 37.5)]) is None
+
+
+def test_osm_names_inside_campus_without_juso_names():
+    # 전자지도 캠퍼스(같은 주소 건물 두 개)에는 이름이 없고, OSM에만 이름이 있다
+    campus = [_bld("", 127.0000, 37.5000, size=0.001), _bld("", 127.0010, 37.5000, size=0.001)]
+    juso = {GU_OFFICE: campus}
+    dorm = box(127.0015, 37.5005, 127.0018, 37.5008)        # 캠퍼스 안의 레지던스홀
+    other = box(127.0300, 37.5300, 127.0303, 37.5303)       # 다른 캠퍼스의 같은 이름 건물
+    library = box(127.0002, 37.5002, 127.0004, 37.5004)
+    buildings = gpd.GeoDataFrame({"name": ["레지던스홀", "레지던스홀", "중앙도서관"]},
+                                 geometry=[dorm, other, library], crs=4326)
+    osm = (buildings, gpd.GeoDataFrame({"name": []}, geometry=[], crs=4326))
+
+    row = _row(127.0001, 37.5001, address=GU_ADDR, place="레지던스홀 1층")
+    stats = Counter()
+    refine.relocate_named_buildings_osm([row], stats, juso, osm)
+
+    assert row["location_source"] == "osm_building"
+    assert dorm.contains(row["_point"])
+    assert stats["osm_named_relocated"] == 1
+
+
+# ---------------------------------------------------------------- 주소가 다른 AED 겹침, 주소에서 먼 좌표
+
+def test_mixed_address_moves_aed_whose_point_is_not_its_building():
+    here = _bld("", 127.0020, 37.5016, size=0.0005)  # 겹친 점(CENTER)이 있는 건물 = A 주소
+    elsewhere = _bld("", 127.0040, 37.5030)  # B 주소의 건물
+    a_key, b_key = ("용산구", "이태원로", 22, 0), ("동작구", "현충로", 210, 0)
+    juso = {a_key: [here], b_key: [elsewhere]}
+    a = _row(*CENTER, "서울특별시 용산구 이태원로 22")
+    b = _row(*CENTER, "서울특별시 동작구 현충로 210")
+    stats = Counter()
+    refine.relocate_mixed_address([a, b], stats, juso)
+
+    assert a["location_source"] == "api"
+    assert b["location_source"] == "juso_address" and b["_point"] == elsewhere.point
+    assert stats["mixed_relocated"] == 1
+
+    refine.flag_mixed_address([a, b], stats)  # 흩어졌으니 더 이상 겹침 표시가 없다
+    assert a["_flags"] == [] and b["_flags"] == []
+
+
+def test_flag_address_far_only_for_unmoved_far_points():
+    juso = {KEY: [_bld("", 127.0020, 37.5016)]}
+    near = _row(*CENTER, address=ADDR)
+    far = _row(127.0100, 37.5016, address=ADDR)  # 약 700m 떨어짐
+    moved = _row(127.0100, 37.5016, address=ADDR)
+    moved["location_source"] = "osm_building"
+    stats = Counter()
+    refine.flag_address_far([near, far, moved], stats, juso)
+
+    assert near["_flags"] == [] and moved["_flags"] == []
+    assert far["_flags"] == ["address_far"]
+    assert stats["address_far"] == 1
+
+
 # ---------------------------------------------------------------- 04: 좌표가 바뀐 AED 재생성
 
 def _success(serial, lat, lon):
@@ -175,3 +367,36 @@ def test_drop_moved_results_removes_only_moved_aeds(tmp_path):
 
 def test_drop_moved_results_without_file(tmp_path):
     assert isochrone.drop_moved_results(tmp_path / "none.jsonl", []) == 0
+
+
+# ---------------------------------------------------------------- 위치 수정 목록 (data/manual/location_fixes.csv)
+
+def test_location_fixes_override_and_warn_missing(tmp_path, capsys):
+    path = tmp_path / "location_fixes.csv"
+    path.write_text(
+        "serialSeq,wgs84Lat,wgs84Lon,reason,checked_at\n"
+        "A1,37.4956317,126.9570181,박물관 건물,2026-12-01\n"
+        "GONE,37.5,127.0,사라진 AED,2026-12-01\n",
+        encoding="utf-8",
+    )
+    row = _row(*CENTER)
+    row["serialSeq"] = "A1"
+    row["location_source"] = "juso_building"  # 자동 보정보다 우선한다
+    stats = Counter()
+    refine.apply_location_fixes([row], stats, path)
+
+    assert row["location_source"] == "manual_fix"
+    assert row["_point"] == Point(126.9570181, 37.4956317)
+    assert stats["fix_applied"] == 1 and stats["fix_missing"] == 1
+    assert "GONE" in capsys.readouterr().out
+
+
+def test_repository_location_fixes_are_valid():
+    import csv as _csv
+    with refine.FIXES_PATH.open(encoding="utf-8", newline="") as f:
+        fixes = list(_csv.DictReader(f))
+    assert fixes, "위치 수정 목록이 비어 있다"
+    for fix in fixes:
+        lat, lon = float(fix["wgs84Lat"]), float(fix["wgs84Lon"])
+        assert 37.4 < lat < 37.72 and 126.76 < lon < 127.19  # 서울
+        assert fix["reason"] and fix["checked_at"]

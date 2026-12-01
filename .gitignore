@@ -237,6 +237,8 @@ valhalla_tiles.tar
 # 데이터: API 원본 응답, 정제 결과 (재생성 가능)
 data/*
 !data/raw/
+# 공공데이터에 없는 AED 수동 추가 목록 (작아서 저장소에 둔다)
+!data/manual/
 data/raw/*
 
 # 자치구 경계 원본 파일 (SGIS / OSM 행정경계)

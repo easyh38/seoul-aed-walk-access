@@ -13,10 +13,12 @@ CREATE TABLE aed ( -- 정제된 AED
     gu TEXT REFERENCES district(name),
     hours JSONB, -- 요일별 운영시간 {"mon":["0900","1800"], ..., "sun":[...], "hol":[...]} (hol: 공휴일, S-06용)
     geom geometry(Point, 4326),
-    -- 좌표 출처: api(원본 도로명주소 대표점) / osm_building(아파트 동 건물로 재배치, 02_refine_location)
-    location_source TEXT NOT NULL DEFAULT 'api' CHECK (location_source IN ('api', 'osm_building')),
-    -- 위치 의심 표시: gu_mismatch(주소·좌표 자치구 불일치) / mixed_address(같은 점에 주소가 다른 AED)
-    location_flags TEXT[] NOT NULL DEFAULT '{}'
+    -- 좌표 출처: api(원본 도로명주소 대표점) / juso_building·osm_building(전자지도·OSM의 동·이름 건물로 재배치) / juso_address(주소가 다른 AED와 겹쳐 자기 주소 건물로 재배치) / manual_fix(data/manual/location_fixes.csv로 직접 수정), 02_refine_location
+    location_source TEXT NOT NULL DEFAULT 'api' CHECK (location_source IN ('api', 'osm_building', 'juso_building', 'juso_address', 'manual_fix')),
+    -- 위치 의심 표시: gu_mismatch(주소·좌표 자치구 불일치) / mixed_address(같은 점에 주소가 다른 AED) / address_far(주소의 건물에서 300m 넘게 떨어짐)
+    location_flags TEXT[] NOT NULL DEFAULT '{}',
+    -- 데이터 출처: api(공공데이터포털) / manual(기관 안내 자료로 추가, data/manual/aed_additions.csv)
+    data_source TEXT NOT NULL DEFAULT 'api' CHECK (data_source IN ('api', 'manual'))
 );
 CREATE INDEX aed_geom_idx ON aed USING GIST (geom);
 

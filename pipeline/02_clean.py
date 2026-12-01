@@ -86,6 +86,10 @@ RESULTS_DIR = PROJECT_ROOT / "results"
 CLEAN_FILE = CLEAN_DIR / "aed.csv"
 REPORT_FILE = RESULTS_DIR / "cleaning_report.csv"
 
+# 공공데이터에 없는 AED 수동 추가 목록 (data/manual/README.md). 없으면 건너뛴다
+MANUAL_FILE = PROJECT_ROOT / "data" / "manual" / "aed_additions.csv"
+MANUAL_PREFIX = "MANUAL-"
+
 
 # ==========================================
 # 2. AED 운영시간 필드
@@ -433,6 +437,41 @@ def clean_records(
 
 
 # ==========================================
+# 6-8. 수동 추가 AED
+# ==========================================
+
+def load_manual_records(path=MANUAL_FILE):
+    """수동 추가 목록을 API 원본과 같은 형태의 레코드로 읽는다. 파일이 없으면 빈 목록."""
+    if not path.exists():
+        return []
+
+    with open(path, encoding="utf-8", newline="") as file:
+        records = [
+            {key: (value or "").strip() for key, value in row.items() if key}
+            for row in csv.DictReader(file)
+        ]
+
+    for record in records:
+        if not record.get("serialSeq", "").startswith(MANUAL_PREFIX):
+            raise ValueError(
+                f"수동 추가 AED의 serialSeq는 {MANUAL_PREFIX}로 시작해야 합니다: "
+                f"{record.get('serialSeq')!r}"
+            )
+        record["data_source"] = "manual"
+
+    return records
+
+
+def merge_manual(cleaned_records, manual_records):
+    """정제한 공공데이터 뒤에 수동 추가 AED를 붙인다. 번호가 겹치면 멈춘다."""
+    serials = {r["serialSeq"] for r in cleaned_records}
+    duplicated = [r["serialSeq"] for r in manual_records if r["serialSeq"] in serials]
+    if duplicated:
+        raise ValueError(f"수동 추가 AED 번호가 공공데이터와 겹칩니다: {duplicated}")
+    return cleaned_records + manual_records
+
+
+# ==========================================
 # 7. 정제 데이터 CSV 저장
 # ==========================================
 
@@ -668,8 +707,20 @@ def main():
             "max_duration_minutes", 1440
         )
     )
+    # 수동 추가 AED도 같은 검사를 거친다. 정제 보고서는 공공데이터 기준으로만 쓴다
+    manual_cleaned, manual_statistics = clean_records(
+        load_manual_records(),
+        allow_overnight=operating_hours_config.get("allow_overnight", True),
+        max_duration_minutes=operating_hours_config.get("max_duration_minutes", 1440),
+    )
+    if manual_statistics["excluded_count"]:
+        raise ValueError(
+            f"수동 추가 AED {manual_statistics['excluded_count']}건이 정제 검사에서 제외됐습니다: "
+            f"{dict(manual_statistics['exclusion_counts'])}"
+        )
+
     # 결과 저장
-    save_clean_csv(cleaned_records)
+    save_clean_csv(merge_manual(cleaned_records, manual_cleaned))
 
     save_report(
         source_file,
@@ -686,6 +737,7 @@ def main():
     print("원본 데이터:", f"{len(raw_records):,}건")
     print("정제 데이터:", f"{statistics['cleaned_count']:,}건")
     print("제외 데이터:", f"{statistics['excluded_count']:,}건")
+    print("수동 추가 AED:", f"{len(manual_cleaned):,}건 ({MANUAL_FILE.name})")
 
     print("\n===== 제외 사유 =====")
 

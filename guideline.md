@@ -565,10 +565,10 @@ web/
 |---|---|
 | 배경 | API 좌표는 도로명주소를 건물(단지) 대표점 하나로 바꾼 값이라 같은 건물·단지의 AED가 한 점에 겹친다 (정제 후 11,745건 중 4,987건, 그중 92%는 주소까지 같음: 층별·동별 AED) |
 | 입력 | 정제된 AED 목록, 서울 OSM 지도(Valhalla와 같은 파일), 자치구 경계 |
-| 처리 | ① 설치 장소에 동 번호("101동앞")가 있으면, 원래 점이 속한 OSM 단지 경계 안에서 같은 이름의 건물로 옮김 (단지 안에 그 동이 하나일 때만, 600m 이내) ② 주소의 자치구와 좌표의 자치구가 다르면 `gu_mismatch` (경계 100m 이내 제외) ③ 같은 점에 도로명·번지가 다른 AED가 있으면 `mixed_address` |
-| 출력 | `aed.location_source`(api / osm_building), `aed.location_flags`, 원본 좌표 보존, 검토 목록 `results/location_review.csv` |
-| 완료 기준 | 다시 실행해도 같은 결과. 보정·표시 건수를 실행 로그로 확인 (2026-11 기준: 재배치 205건, gu_mismatch 20건, mixed_address 132건) |
-| 한계 | 같은 건물의 층별 AED는 좌표로 나눌 수 없음 → S-01의 묶음 표시로 보완. OSM에 동 이름이 없는 단지는 보정 못 함 (도로명주소 전자지도의 상세건물명으로 확대 예정) |
+| 처리 | ① 설치 장소에 동 번호("101동앞")가 있으면 그 동 건물로 옮김 (600m 이내). 도로명주소 전자지도(`data/raw/juso/`, 선택)가 있으면 주소가 같은 건물 중 상세건물명이 그 동인 건물이 하나일 때 먼저 옮기고, 남은 AED는 원래 점이 속한 OSM 단지 경계 안에서 같은 이름의 건물이 하나일 때 옮김. 전자지도가 있으면 한 주소에 건물이 여럿일 때 설치 장소에 적힌 상세건물명("본관", "관리사무소")의 건물로(전자지도에 이름이 없는 캠퍼스는 그 주소 건물 범위 안의 OSM 건물 이름으로), 주소가 다른 AED가 한 점에 겹치면 자기 주소의 건물로도 옮김 ② 주소의 자치구와 좌표의 자치구가 다르면 `gu_mismatch` (경계 100m 이내 제외) ③ 같은 점에 도로명·번지가 다른 AED가 있으면 `mixed_address` ④ 좌표가 자기 주소의 건물에서 300m 넘게 떨어지면 `address_far` (옮기지 않고 표시만) |
+| 출력 | `aed.location_source`(api / juso_building / juso_address / osm_building), `aed.location_flags`, 원본 좌표 보존, 검토 목록 `results/location_review.csv` |
+| 완료 기준 | 다시 실행해도 같은 결과. 보정·표시 건수를 실행 로그로 확인 (2026-12 기준: 재배치 935건 — 전자지도 동 578·이름 213·주소 10, OSM 동 27·캠퍼스 이름 107 / gu_mismatch 20건, mixed_address 71건, address_far 186건) |
+| 한계 | 같은 건물의 층별 AED는 좌표로 나눌 수 없음 → S-01의 묶음 표시로 보완. 전자지도 상세건물명과 OSM 어디에도 그 동이 없는 단지는 보정 못 함 |
 
 ### 7-2. 웹 서비스
 
@@ -1015,8 +1015,8 @@ CREATE TABLE aed (                 -- 정제된 AED
   gu         TEXT REFERENCES district(name),
   hours      JSONB,                 -- 요일별 운영시간 {"mon":["0900","1800"], ...}
   geom       geometry(Point, 4326),
-  location_source TEXT NOT NULL DEFAULT 'api',  -- 좌표 출처: api / osm_building (02_refine_location)
-  location_flags  TEXT[] NOT NULL DEFAULT '{}'  -- 위치 의심 표시: gu_mismatch, mixed_address
+  location_source TEXT NOT NULL DEFAULT 'api',  -- 좌표 출처: api / juso_building / juso_address / osm_building (02_refine_location)
+  location_flags  TEXT[] NOT NULL DEFAULT '{}'  -- 위치 의심 표시: gu_mismatch, mixed_address, address_far
 );
 CREATE INDEX aed_geom_idx ON aed USING GIST (geom);
 
@@ -1175,7 +1175,7 @@ hours_missing_policy: open # 운영시간 없는 AED: open(운영 중으로 간�
 | --- | --- | --- | --- | --- |
 | `01_collect.py` | API 키 | AED API 전체 페이지 호출 | `data/raw/aed_seoul_*.json` | 파일 건수 = API가 알려주는 전체 건수 |
 | `02_clean.py` | 원본 JSON | 좌표·중복·서울 밖 제거, 운영시간 해석 | `data/clean/aed.csv`, `results/cleaning_report.csv` | pytest 통과, 제거 건수 표 |
-| `02_refine_location.py` | 정제 CSV, OSM pbf, 구 경계 SHP | 아파트 "N동" AED를 같은 단지 안 OSM 동 건물로 옮기기, 위치 의심 표시(`gu_mismatch`, `mixed_address`). 원본 좌표는 `api_wgs84Lat/Lon`에 보존 | `data/clean/aed.csv`(갱신), `results/location_review.csv` | 두 번 돌려도 같은 결과, 재배치·표시 건수 |
+| `02_refine_location.py` | 정제 CSV, OSM pbf, 구 경계 SHP, 도로명주소 전자지도(선택) | 아파트 "N동" AED를 해당 동 건물로 옮기기(전자지도 우선, 없으면 OSM), 위치 의심 표시(`gu_mismatch`, `mixed_address`). 원본 좌표는 `api_wgs84Lat/Lon`에 보존 | `data/clean/aed.csv`(갱신), `results/location_review.csv` | 두 번 돌려도 같은 결과, 재배치·표시 건수 |
 | `03_load_district.py` | 구 경계 SHP | `district` 테이블에 넣기 | DB | 25개 구, 유효한 도형 |
 | `03_load_aed.py` | 정제 CSV | `aed` 테이블에 넣기, AED에 구 이름 지정 | DB | QGIS에서 점이 서울 안에 찍힘 |
 | `04_isochrone.py` | 정제 CSV, Valhalla | AED마다 4분·2분 등시선 요청 | `results/isochrones/*.jsonl`, 실패 목록 CSV | 실패율 |
