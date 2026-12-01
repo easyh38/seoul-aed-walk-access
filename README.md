@@ -104,6 +104,32 @@ flowchart LR
 | --- | --- | --- |
 | ![자치구별 실보행 커버리지](results/graphs/01_district_walk_coverage.png) | ![직선 vs 실보행](results/graphs/02_district_straight_vs_walk.png) | ![편도 vs 왕복](results/graphs/03_oneway_vs_roundtrip.png) |
 
+**평일 낮 vs 밤** (운영시간 반영, 편도 4분, 2026-12-02 수요일)
+
+| 시각 | 운영 중 AED | 실보행 커버리지 | 실보행 사각지대 |
+| --- | ---: | ---: | ---: |
+| 평상시 (전체 AED) | 11,749 | 65.04% | 211.84km² |
+| 평일 14:00 | 11,714 | 65.02% | 211.97km² |
+| 평일 22:00 | 6,516 | **54.65%** | **274.27km²** |
+
+밤 10시에는 운영 중인 AED가 절반 가까이(45%) 줄어, 4분 안에 AED에 닿는 곳이 약 10%p 줄고 사각지대가 약 62km² 넓어집니다.
+낮에 운영하는 기관·학교·사무실 AED가 많기 때문이며, 감소 폭은 중랑구(75.9% → 57.4%), 금천구(79.2% → 64.7%), 서대문구(81.8% → 67.5%) 순으로 큽니다.
+운영시간 정보가 없는 AED는 운영 중으로 간주했으므로 실제 밤 커버리지는 이보다 낮을 수 있습니다.
+([results/availability_metrics_20261202_140000.csv](results/availability_metrics_20261202_140000.csv), [22:00](results/availability_metrics_20261202_220000.csv))
+
+| 평일 14:00 | 평일 22:00 |
+| --- | --- |
+| ![평일 낮 14시 실시간 반영 지도](docs/day_night/day_layers.png) | ![평일 밤 22시 실시간 반영 지도](docs/day_night/night_layers.png) |
+| ![평일 낮 14시 통계](docs/day_night/day_stats.png) | ![평일 밤 22시 통계](docs/day_night/night_stats.png) |
+
+다시 계산하려면 (DB는 바꾸지 않고 CSV만 만듦):
+```bash
+python -m pipeline.analyze_availability --datetime 2026-12-02T22:00
+python pipeline/08_analyze_available_accessibility.py --at 2026-12-02T22:00 --apply
+```
+화면의 "실시간 반영"은 API 서버의 현재 시각을 씁니다. 캡처용으로 시각을 고정하려면
+`AED_FIXED_NOW=2026-12-02T22:00 docker compose up -d api`로 다시 띄우고, 끝나면 `docker compose up -d api`로 되돌립니다 (서버 배포 때는 쓰지 않음).
+
 **검증**
 - 자동 판정 정확성: QGIS에서 격자 20개를 직접 확인, 2분·4분 판정 40건 모두 일치 ([docs/manual_validation.md](docs/manual_validation.md))
 - 데이터 품질: 원본 11,745건 중 제외 0건, 운영시간 일부 빈값 AED는 "정보 없음"(운영 중으로 간주)으로 처리 ([results/cleaning_report.csv](results/cleaning_report.csv))
