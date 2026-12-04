@@ -771,7 +771,7 @@ FastAPI가 `/docs`에 API 문서를 자동 생성한다. `/api/aeds`와 `/api/ne
 | 4 | 백엔드(FastAPI) | 11\~12주차 | B | `/docs` 화면에서 API 7개가 모두 응답함 |
 | 5 | 프론트엔드 | 12주차 | B (바이브코딩) | 지도 클릭 → 가장 가까운 AED 경로가 표시됨 |
 | 6 | Docker Compose 통합 | 13주차 | 둘 다 | 새 폴더에서 `docker compose up` 한 번으로 전체가 뜨고, **기능 추가 중단** |
-| 7 | Linux 서버 배포 | 13주차 | B | 다른 사람 PC 브라우저에서 서버 IP로 접속됨 |
+| 7 | Linux 서버 배포 | 13주차 | B | 다른 사람 PC 브라우저에서 서버 IP로 접속됨 (실제: 외부망에서 터널 주소로 접속, 7-6) |
 | 8 | 검증·문서화 | 14주차 | 둘 다 | 지표 표·그래프, README, 오류 기록(Issue) 완성 |
 
 - **A = 데이터·분석 담당, B = 서비스·배포 담당.** 1단계와 2단계는 서로 의존하지 않아서 동시에 진행할 수 있다.
@@ -1563,6 +1563,10 @@ sudo ufw enable
 - 참고: Docker로 공개한 포트는 ufw 규칙을 건너뛸 수 있다. 그래서 6단계에서 DB는 `127.0.0.1:5432`에만 묶고, Valhalla·API는 포트를 아예 공개하지 않았다. 이 설정을 바꾸지 않는다.
 - `docker-compose.yml`의 각 서비스에 `restart: unless-stopped`를 추가해 두면 서버가 재부팅돼도 자동으로 다시 켜진다.
 
+> **실제 진행**: 학교 서버·클라우드 대신 개인 PC의 **VMware Ubuntu VM**에 배포했다. 노트북(호스트)에서 SSH로 접속한다.
+> `restart: unless-stopped`는 6단계에서 모든 서비스에 넣어 두었다.
+> VM에는 내부망 IP만 있어 외부 접속은 7-6의 Cloudflare Quick Tunnel로 해결했다.
+
 ### 7-2. 코드와 데이터 옮기기
 
 ```bash
@@ -1604,12 +1608,40 @@ docker compose up -d --build
 3. Nginx: `/etc/letsencrypt`를 `web` 컨테이너에 연결하고, `default.conf`에 443 서버 블록(`ssl_certificate` 경로 지정)과 80→443 이동을 추가한다. 방화벽에서 443도 연다.
 4. 인증서는 90일마다 갱신해야 한다. 학기 안에는 갱신 없이도 충분하다.
 
+> **실제 진행**: 공인 IP가 없어 인증서를 직접 받지 않고, 7-6의 터널이 주는 HTTPS 주소로 "내 위치" 버튼을 동작시켰다.
+
 ### 7-5. 완료 기준
 
-- [ ] 외부에서 `http://서버IP`로 접속해 모든 기능 동작
+- [ ] 외부에서 `http://서버IP`로 접속해 모든 기능 동작 (실제: 외부망에서 터널 주소로 접속, 7-6)
 - [ ] 서버에서 DB(5432)와 Valhalla(8002)가 외부에서 접속되지 않음을 확인
 - [ ] 서버 재부팅 후 자동으로 다시 켜짐
 - [ ] 배포 절차를 README의 "배포 방법"에 기록
+
+확인 캡처는 `docs/deploy/`에 두고 README "서버 배포 → 배포 확인" 표에서 연결한다.
+
+### 7-6. (실제 진행) 공인 IP가 없을 때: Cloudflare Quick Tunnel
+
+서버가 내부망(사설 IP)에만 있으면 다른 네트워크에서는 `http://서버IP`로 닿지 않는다.
+공유기 포트포워딩은 관리자 권한이 필요하고, 클라우드로 옮기면 도메인·인증서 작업이 늘어난다.
+그래서 서버에서 Cloudflare로 **나가는** 연결(터널)을 열어 외부 요청을 Nginx(80)로 전달받는다.
+
+```bash
+# [서버] 설치 (처음 한 번)
+curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o cloudflared.deb
+sudo dpkg -i cloudflared.deb
+
+# SSH가 끊겨도 유지되도록 tmux 안에서 실행 → 로그의 https://<랜덤>.trycloudflare.com 복사 → Ctrl+b, d
+tmux new -s tunnel
+cloudflared tunnel --url http://localhost:80
+```
+
+- **장점**: 가입·도메인·포트 개방이 필요 없고 HTTPS가 자동으로 붙는다. 외부에 연결되는 것은 Nginx 80번 하나뿐이다.
+- **주의**: cloudflared를 다시 실행하면(VM 재부팅 포함) 주소가 바뀐다. tmux 세션도 재부팅하면 사라지므로 터널은 다시 실행한다
+  (컨테이너는 `restart: unless-stopped`로 자동 복구). 주소는 시연 당일에 최종 확인한 뒤 공유한다.
+- **한계**: Cloudflare가 테스트용으로 제공하는 기능이라 가용성 보장이 없다. 상시 운영하려면 도메인을 연결한 Named Tunnel이나
+  공인 IP가 있는 클라우드 서버(7-4 방식)로 옮긴다.
+- **포트 차단 확인**: 핫스팟 등 다른 네트워크에서는 80도 닿지 않아 차단 여부를 구분할 수 없다.
+  **같은 네트워크의 호스트 PC**(SSH가 되는 터미널)에서 VM으로 22·80은 열리고 5432·8000·8002는 닫혀 있는지 확인한다.
 
 ## 8단계. 검증과 문서화 (둘 다)
 
