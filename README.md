@@ -245,7 +245,46 @@ docker compose up -d db
 docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < aed.dump
 docker compose up -d --build
 ```
-방화벽은 SSH(22)와 HTTP(80)만 엽니다. 브라우저에서 `http://서버IP`로 접속합니다.
+방화벽은 SSH(22)와 HTTP(80)만 엽니다. 같은 네트워크에서는 브라우저로 `http://서버IP`에 접속합니다.
+서버에 SSH로 접속할 때마다 `COMPOSE_FILE`이 필요하므로 `~/.bashrc`에 위 `export` 줄을 넣어 둡니다
+(빠뜨리면 개발용 설정으로 떠서 Nginx가 `127.0.0.1:8080`에만 열립니다).
+모든 서비스에 `restart: unless-stopped`가 있어 서버를 재부팅해도 컨테이너가 자동으로 다시 켜집니다.
+
+### 외부 접속 (Cloudflare Quick Tunnel)
+배포 서버는 VMware 위의 Ubuntu VM이라 내부망 IP만 있고 공인 IP가 없습니다.
+그래서 서버에서 Cloudflare로 나가는 터널을 열어, 외부에서는 `https://<랜덤>.trycloudflare.com` 주소로 Nginx(80)에 접속합니다.
+가입·도메인·공유기 설정이 필요 없고 HTTPS가 붙으므로 **"내 위치" 버튼도 서버에서 동작**합니다
+(브라우저는 HTTPS나 localhost에서만 위치를 줌). API는 `/api/...` 상대경로로 호출하므로 코드 수정은 없습니다.
+
+```bash
+# [서버] cloudflared 설치 (처음 한 번)
+curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o cloudflared.deb
+sudo dpkg -i cloudflared.deb
+
+# SSH가 끊겨도 유지되도록 tmux 안에서 실행 → 로그의 trycloudflare 주소를 복사 → Ctrl+b, d로 빠져나오기
+tmux new -s tunnel
+cloudflared tunnel --url http://localhost:80
+
+tmux attach -t tunnel                     # 나중에 주소·로그 다시 보기
+```
+- 터널은 **Nginx 80번 하나만** 외부에 연결합니다. DB·Valhalla·API는 터널로도 닿지 않습니다.
+- cloudflared를 다시 실행하면(서버 재부팅 포함) **주소가 바뀝니다.** 재부팅하면 컨테이너는 자동으로 켜지지만 터널은 다시 실행해야 합니다.
+- Quick Tunnel은 Cloudflare가 테스트용으로 제공하는 무료 기능이라 가용성 보장이 없습니다. 이 프로젝트는 시연 기간에만 사용하며,
+  상시 운영한다면 도메인을 연결한 Named Tunnel이나 공인 IP가 있는 클라우드 서버(Nginx + Let's Encrypt)로 옮깁니다.
+
+### 배포 확인
+배포 환경: VMware Workstation VM (메모리 4GB, CPU 2개, 디스크 30GB, 네트워크 Bridged), Ubuntu 26.04.1 LTS, Docker 29.10.1, Docker Compose v5.8.1
+
+| 확인 항목 | 방법 | 결과 |
+| --- | --- | --- |
+| 서버 환경 | VMware VM 설정, `lsb_release -a`, `docker --version && docker compose version` | [캡처](docs/deploy/00_server_environment.png) |
+| 서버에서 서비스 실행 | `docker compose ps`: 4개 모두 Up, 외부 공개 포트는 Nginx `0.0.0.0:80`뿐 | [캡처](docs/deploy/01_compose_ps.png) |
+| 내부 포트 차단 | 같은 네트워크의 호스트 PC에서 `Test-NetConnection`: 80 열림, 5432·8000·8002 닫힘 | [캡처](docs/deploy/02_ports_check.png) |
+| 터널 실행 | `cloudflared tunnel --url http://localhost:80` 로그의 trycloudflare 주소 | [캡처](docs/deploy/03_tunnel.png) |
+| 외부 접속 (PC) | 터널 주소(HTTPS)로 접속 → 지도 클릭 → 가장 빨리 닿는 AED와 경로 표시 | [캡처](docs/deploy/05_desktop_map.png) |
+| 외부 접속 (휴대폰) | 위치 지정 앱으로 숭실대 좌표를 준 뒤 "내 위치" → 그 위치에서 AED 찾기 (HTTPS라서 위치 허용됨) | [캡처](docs/deploy/04_mobile_map.png) |
+
+캡처 속 터널 주소는 촬영 시점의 임시 주소라 지금은 접속되지 않습니다.
 
 ## API
 FastAPI가 `/docs`에 문서를 자동 생성합니다.
@@ -275,7 +314,7 @@ seoul-aed-walk-access/
 ├── data/                 # raw/(AED 원본, 자치구 경계), clean/(정제 CSV, Git 제외)
 ├── results/              # 지표 CSV, 그래프, 정제·위치 검토 목록, 수동 검증 자료
 ├── tests/                # pytest
-├── docs/                 # 협업 규칙, 수동 검증 기록
+├── docs/                 # 협업 규칙, 수동 검증 기록, 낮·밤 비교(day_night/)와 배포 확인(deploy/) 캡처
 ├── config.yaml           # 분석 조건
 ├── docker-compose.yml    # 개발용 (포트는 127.0.0.1에만)
 └── docker-compose.prod.yml  # 서버용 덮어쓰기 (80번만 공개)
