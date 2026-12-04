@@ -277,12 +277,12 @@ tmux attach -t tunnel                     # 나중에 주소·로그 다시 보�
 
 | 확인 항목 | 방법 | 결과 |
 | --- | --- | --- |
-| 서버 환경 | VMware VM 설정, `lsb_release -a`, `docker --version && docker compose version` | [캡처](docs/deploy/00_server_environment.png) |
-| 서버에서 서비스 실행 | `docker compose ps`: 4개 모두 Up, 외부 공개 포트는 Nginx `0.0.0.0:80`뿐 | [캡처](docs/deploy/01_compose_ps.png) |
-| 내부 포트 차단 | 같은 네트워크의 호스트 PC에서 `Test-NetConnection`: 80 열림, 5432·8000·8002 닫힘 | [캡처](docs/deploy/02_ports_check.png) |
-| 터널 실행 | `cloudflared tunnel --url http://localhost:80` 로그의 trycloudflare 주소 | [캡처](docs/deploy/03_tunnel.png) |
-| 외부 접속 (PC) | 터널 주소(HTTPS)로 접속 → 지도 클릭 → 가장 빨리 닿는 AED와 경로 표시 | [캡처](docs/deploy/05_desktop_map.png) |
-| 외부 접속 (휴대폰) | 위치 지정 앱으로 숭실대 좌표를 준 뒤 "내 위치" → 그 위치에서 AED 찾기 (HTTPS라서 위치 허용됨) | [캡처](docs/deploy/04_mobile_map.png) |
+| 서버 환경 | VMware VM 설정, `lsb_release -a`, `docker --version && docker compose version` | ![캡처](docs/deploy/00_server_environment.png) |
+| 서버에서 서비스 실행 | `docker compose ps`: 4개 모두 Up, 외부 공개 포트는 Nginx `0.0.0.0:80`뿐 | ![캡처](docs/deploy/01_compose_ps.png) |
+| 내부 포트 차단 | 같은 네트워크의 호스트 PC에서 `Test-NetConnection`: 80 열림, 5432·8000·8002 닫힘 | ![캡처](docs/deploy/02_ports_check.png) |
+| 터널 실행 | `cloudflared tunnel --url http://localhost:80` 로그의 trycloudflare 주소 | ![캡처](docs/deploy/03_tunnel.png) |
+| 외부 접속 (PC) | 터널 주소(HTTPS)로 접속 → 지도 클릭 → 가장 빨리 닿는 AED와 경로 표시 | ![캡처](docs/deploy/05_desktop_map.png) |
+| 외부 접속 (휴대폰) | 위치 지정 앱으로 숭실대 좌표를 준 뒤 "내 위치" → 그 위치에서 AED 찾기 (HTTPS라서 위치 허용됨) | ![캡처](docs/deploy/04_mobile_map.png) |
 
 캡처 속 터널 주소는 촬영 시점의 임시 주소라 지금은 접속되지 않습니다.
 
