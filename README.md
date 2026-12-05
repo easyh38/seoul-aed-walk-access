@@ -202,12 +202,14 @@ python pipeline/run_all.py                # 수집부터 지표까지 전체 (�
 ```
 이미 받은 원본으로 다시 계산하려면 `--from clean`, 위치 보정부터는 `--from refine`.
 
-### 5. 서비스 전체 실행
+### 5. 서비스 전체 실행 (개발용, 이 컴퓨터에서만 접속)
 ```bash
 docker compose up -d --build
 docker compose ps                         # 모두 running / db는 healthy
 ```
 브라우저에서 **http://localhost:8080** 을 엽니다. API 문서는 http://localhost:8080/docs.
+
+접속은 Docker를 띄운 컴퓨터에서만 됩니다(WSL2는 Windows 브라우저도 가능). VM이나 다른 컴퓨터에서 접속하려면 [서버 배포](#서버-배포) 설정을 쓰세요.
 
 WSL이나 Docker Desktop을 다시 시작한 뒤 db 컨테이너가 꺼져 있으면(`docker compose ps`에 `Exited`, 로그에 `init.sql ... not a directory`)
 `docker compose up -d db`로 컨테이너만 다시 만듭니다. 데이터는 볼륨에 있어 그대로 남습니다.
